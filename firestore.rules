@@ -1,0 +1,78 @@
+rules_version = '2';
+
+// ============================================================
+// FIRESTORE SECURITY RULES cho AudioHub
+// Deploy: firebase deploy --only firestore:rules
+//
+// ⚠️ Thay ADMIN_UID bên dưới bằng UID thật của tài khoản admin
+// (Firebase Console > Authentication > Users > copy UID),
+// và đảm bảo giá trị này TRÙNG với ADMIN_UID trong js/firebase-config.js
+// ============================================================
+
+function isAdmin(request) {
+  return request.auth != null
+    && request.auth.uid == "REPLACE_WITH_YOUR_ADMIN_UID";
+}
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    match /artifacts/{appId}/public/data/{document=**} {
+
+      // ---- AUDIOS: ai cũng đọc được, chỉ admin được ghi ----
+      match /audios/{audioId} {
+        allow read: if true;
+        allow create, update, delete: if isAdmin(request);
+
+        // Cho phép người dùng ẩn danh tăng "plays"/"likes" mà KHÔNG được
+        // sửa các field khác (chặn client giả mạo nội dung bài viết).
+        allow update: if request.auth == null
+          && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['plays', 'likes']);
+      }
+
+      // ---- AFFILIATES: cấu hình đối tác, chỉ admin sửa ----
+      match /affiliates/{partnerId} {
+        allow read: if true;
+        allow create, delete: if isAdmin(request);
+        // Cho phép ai cũng tăng "clicks" (đếm lượt click), nhưng không sửa link
+        allow update: if isAdmin(request) ||
+          (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['clicks']));
+      }
+
+      // ---- AFFILIATE_CLICKS: log click, public tạo được (để track), chỉ admin đọc/xoá ----
+      match /affiliate_clicks/{clickId} {
+        allow create: if true;
+        allow read, update, delete: if isAdmin(request);
+      }
+
+      // ---- SUBSCRIBERS: public chỉ được tạo (đăng ký email), không đọc/sửa/xoá ----
+      match /subscribers/{subId} {
+        allow create: if request.resource.data.keys().hasAll(['email', 'ts'])
+          && request.resource.data.email is string
+          && request.resource.data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$');
+        allow read, update, delete: if isAdmin(request);
+      }
+
+      // ---- SERIES (mới): ai cũng đọc, chỉ admin tạo/sửa/xoá ----
+      // (Được tự tạo khi admin đăng audio và gõ tên series mới trong form)
+      match /series/{seriesId} {
+        allow read: if true;
+        allow create, update, delete: if isAdmin(request);
+      }
+
+      // ---- COMMENTS (mới): ai cũng đọc + tạo (có validate cơ bản chống spam),
+      // chỉ admin xoá (kiểm duyệt) ----
+      match /comments/{commentId} {
+        allow read: if true;
+        allow create: if request.resource.data.keys().hasAll(['audioId', 'name', 'content', 'createdAt'])
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 60
+          && request.resource.data.content is string
+          && request.resource.data.content.size() > 0 && request.resource.data.content.size() <= 1000;
+        allow update: if isAdmin(request);
+        allow delete: if isAdmin(request);
+      }
+    }
+  }
+}
